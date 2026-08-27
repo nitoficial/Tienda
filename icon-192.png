@@ -1,0 +1,1552 @@
+import React, { useState, useEffect, useMemo, useCallback } from "react";
+import {
+  LayoutDashboard, Package, ShoppingCart, Wallet, Users, Settings as SettingsIcon,
+  Plus, Minus, Search, X, Check, AlertTriangle, TrendingUp, TrendingDown,
+  Trash2, Pencil, LogOut, ChevronRight, DollarSign, Clock, Filter,
+  ArrowUpCircle, ArrowDownCircle, ShoppingBag, PackageX, PackageSearch,
+  Building2, UserPlus, Lock, ChevronLeft, Save, CircleDot
+} from "lucide-react";
+import {
+  BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer
+} from "recharts";
+
+/* ============================================================
+   TOKENS DE DISEÑO
+   Paleta: azul-verdoso profundo (confianza/finanzas) + ocre cálido
+   como único acento. Fondo frío neutro. Nada saturado.
+   ============================================================ */
+const C = {
+  bg: "#F5F6F8",
+  surface: "#FFFFFF",
+  ink: "#1B2430",
+  inkSoft: "#5B6472",
+  primary: "#1E5F5B",
+  primaryDark: "#123F3C",
+  primarySoft: "#E4EFEE",
+  accent: "#C08A3E",
+  accentSoft: "#F5EBDA",
+  success: "#3F7D5C",
+  successSoft: "#E7F2EC",
+  danger: "#B5473F",
+  dangerSoft: "#FBEAE8",
+  warning: "#C08A2E",
+  warningSoft: "#FBF1DE",
+  border: "#E4E7EC",
+  blue: "#3E6AA8",
+  blueSoft: "#E9EFF8",
+};
+
+const FONT_IMPORT = `@import url('https://fonts.googleapis.com/css2?family=Sora:wght@500;600;700;800&family=Inter:wght@400;500;600;700&display=swap');`;
+
+const fmtCOP = (n) =>
+  new Intl.NumberFormat("es-CO", { style: "currency", currency: "COP", maximumFractionDigits: 0 }).format(
+    Math.round(n || 0)
+  );
+
+const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2) + Date.now());
+
+const todayKey = (d) => new Date(d).toDateString();
+
+const DAYS = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"];
+
+const PAYMENT_METHODS_DEFAULT = ["Efectivo", "Transferencia", "Tarjeta", "Otro"];
+
+function tenureLabel(hireDate) {
+  if (!hireDate) return "—";
+  const start = new Date(hireDate);
+  const now = new Date();
+  let years = now.getFullYear() - start.getFullYear();
+  let months = now.getMonth() - start.getMonth();
+  if (now.getDate() < start.getDate()) months -= 1;
+  if (months < 0) { years -= 1; months += 12; }
+  if (years < 0) return "Ingresa en el futuro";
+  const yStr = years > 0 ? `${years} año${years !== 1 ? "s" : ""}` : "";
+  const mStr = months > 0 || years === 0 ? `${months} mes${months !== 1 ? "es" : ""}` : "";
+  return [yStr, mStr].filter(Boolean).join(", ") || "Menos de 1 mes";
+}
+
+/* ============================================================
+   PERSISTENCIA
+   ============================================================ */
+const STORAGE_KEY = "app_data_v1";
+
+function emptyData() {
+  return {
+    business: null, // { name, type, currency }
+    users: [], // { id, name, pin, role }
+    sessionUserId: null,
+    categories: [],
+    products: [],
+    inventoryMovements: [],
+    sales: [],
+    financialMovements: [],
+    employees: [],
+    paymentMethods: PAYMENT_METHODS_DEFAULT,
+    saleCounter: 0,
+  };
+}
+
+async function loadData() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) return { ...emptyData(), ...JSON.parse(raw) };
+  } catch (e) {
+    /* primer uso — todavía no hay datos guardados */
+  }
+  return emptyData();
+}
+
+async function persist(data) {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+/* ============================================================
+   COMPONENTES UI BASE
+   ============================================================ */
+function Toast({ toast }) {
+  if (!toast) return null;
+  const isErr = toast.type === "error";
+  return (
+    <div
+      className="fixed bottom-24 md:bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-3 rounded-xl shadow-lg text-sm font-medium flex items-center gap-2"
+      style={{
+        background: isErr ? C.dangerSoft : C.successSoft,
+        color: isErr ? C.danger : C.success,
+        border: `1px solid ${isErr ? C.danger : C.success}33`,
+      }}
+    >
+      {isErr ? <AlertTriangle size={16} /> : <Check size={16} />}
+      {toast.msg}
+    </div>
+  );
+}
+
+function Btn({ children, onClick, variant = "primary", size = "md", className = "", disabled, type = "button" }) {
+  const base = "inline-flex items-center justify-center gap-2 rounded-xl font-semibold transition disabled:opacity-40 disabled:cursor-not-allowed";
+  const sizes = { sm: "text-sm px-3 py-2", md: "text-sm px-4 py-2.5", lg: "text-base px-5 py-3" };
+  const styles = {
+    primary: { background: C.primary, color: "#fff" },
+    accent: { background: C.accent, color: "#fff" },
+    danger: { background: C.danger, color: "#fff" },
+    ghost: { background: "transparent", color: C.ink, border: `1px solid ${C.border}` },
+    subtle: { background: C.bg, color: C.ink },
+  };
+  return (
+    <button
+      type={type}
+      disabled={disabled}
+      onClick={onClick}
+      className={`${base} ${sizes[size]} ${className}`}
+      style={styles[variant]}
+    >
+      {children}
+    </button>
+  );
+}
+
+function Card({ children, className = "", style = {} }) {
+  return (
+    <div
+      className={`rounded-2xl ${className}`}
+      style={{ background: C.surface, border: `1px solid ${C.border}`, ...style }}
+    >
+      {children}
+    </div>
+  );
+}
+
+function Field({ label, children, hint }) {
+  return (
+    <label className="block">
+      <span className="block text-sm font-medium mb-1.5" style={{ color: C.ink }}>{label}</span>
+      {children}
+      {hint && <span className="block text-xs mt-1" style={{ color: C.inkSoft }}>{hint}</span>}
+    </label>
+  );
+}
+
+const inputStyle = {
+  width: "100%",
+  padding: "10px 12px",
+  borderRadius: "10px",
+  border: `1px solid ${C.border}`,
+  background: "#fff",
+  fontSize: "14px",
+  color: C.ink,
+  outline: "none",
+};
+
+function Input(props) {
+  return <input {...props} style={{ ...inputStyle, ...(props.style || {}) }} className={`focus:ring-2 ${props.className || ""}`} />;
+}
+function Select(props) {
+  return <select {...props} style={{ ...inputStyle, ...(props.style || {}) }} className={`focus:ring-2 ${props.className || ""}`}>{props.children}</select>;
+}
+function TextArea(props) {
+  return <textarea {...props} style={{ ...inputStyle, ...(props.style || {}) }} className={`focus:ring-2 ${props.className || ""}`} />;
+}
+
+function Modal({ title, onClose, children, wide }) {
+  return (
+    <div className="fixed inset-0 z-40 flex items-end md:items-center justify-center p-0 md:p-6" style={{ background: "#1B243066" }} onClick={onClose}>
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className={`w-full ${wide ? "md:max-w-2xl" : "md:max-w-md"} max-h-[90vh] overflow-y-auto rounded-t-2xl md:rounded-2xl`}
+        style={{ background: C.surface }}
+      >
+        <div className="flex items-center justify-between px-5 py-4 sticky top-0" style={{ background: C.surface, borderBottom: `1px solid ${C.border}` }}>
+          <h3 className="font-semibold text-lg" style={{ color: C.ink, fontFamily: "Sora" }}>{title}</h3>
+          <button onClick={onClose} className="p-1.5 rounded-full hover:opacity-70" style={{ background: C.bg }}>
+            <X size={18} />
+          </button>
+        </div>
+        <div className="p-5">{children}</div>
+      </div>
+    </div>
+  );
+}
+
+function Badge({ children, tone = "neutral" }) {
+  const tones = {
+    neutral: { bg: C.bg, fg: C.inkSoft },
+    success: { bg: C.successSoft, fg: C.success },
+    danger: { bg: C.dangerSoft, fg: C.danger },
+    warning: { bg: C.warningSoft, fg: C.warning },
+    blue: { bg: C.blueSoft, fg: C.blue },
+    accent: { bg: C.accentSoft, fg: C.accent },
+  };
+  const t = tones[tone];
+  return (
+    <span className="text-xs font-semibold px-2 py-1 rounded-full" style={{ background: t.bg, color: t.fg }}>
+      {children}
+    </span>
+  );
+}
+
+function EmptyState({ icon: Icon, title, subtitle, action }) {
+  return (
+    <div className="flex flex-col items-center justify-center text-center py-14 px-6">
+      <div className="w-14 h-14 rounded-2xl flex items-center justify-center mb-4" style={{ background: C.primarySoft }}>
+        <Icon size={26} color={C.primary} />
+      </div>
+      <p className="font-semibold" style={{ color: C.ink, fontFamily: "Sora" }}>{title}</p>
+      {subtitle && <p className="text-sm mt-1 max-w-xs" style={{ color: C.inkSoft }}>{subtitle}</p>}
+      {action && <div className="mt-4">{action}</div>}
+    </div>
+  );
+}
+
+/* Fila de "libro mayor" — elemento de firma visual reutilizado en
+   Ventas / Balance / Inventario para que el usuario reconozca de
+   inmediato el tipo de movimiento por el color de la barra lateral. */
+function LedgerRow({ colorTone, icon: Icon, title, subtitle, amount, amountTone, right }) {
+  const barColor = { success: C.success, danger: C.danger, blue: C.blue, accent: C.accent }[colorTone] || C.border;
+  return (
+    <div className="flex items-center gap-3 py-3 pl-3 pr-4" style={{ borderLeft: `3px solid ${barColor}` }}>
+      <div className="w-9 h-9 rounded-full flex items-center justify-center shrink-0" style={{ background: `${barColor}1A` }}>
+        <Icon size={16} color={barColor} />
+      </div>
+      <div className="flex-1 min-w-0">
+        <p className="text-sm font-semibold truncate" style={{ color: C.ink }}>{title}</p>
+        <p className="text-xs truncate" style={{ color: C.inkSoft }}>{subtitle}</p>
+      </div>
+      {amount !== undefined && (
+        <p className="text-sm font-bold shrink-0" style={{ color: amountTone === "danger" ? C.danger : amountTone === "success" ? C.success : C.ink }}>
+          {amount}
+        </p>
+      )}
+      {right}
+    </div>
+  );
+}
+
+/* ============================================================
+   ONBOARDING
+   ============================================================ */
+function Onboarding({ onDone }) {
+  const [step, setStep] = useState(1);
+  const [biz, setBiz] = useState({ name: "", type: "Tienda / Comercio", currency: "COP" });
+  const [admin, setAdmin] = useState({ name: "", pin: "" });
+  const [firstProduct, setFirstProduct] = useState({ name: "", price: "", stock: "" });
+
+  const canNext1 = biz.name.trim().length > 1;
+  const canNext2 = admin.name.trim().length > 1 && /^\d{4,6}$/.test(admin.pin);
+
+  return (
+    <div className="min-h-screen flex items-center justify-center px-5" style={{ background: C.bg }}>
+      <div className="w-full max-w-md">
+        <div className="flex items-center justify-center gap-2 mb-6">
+          {[1, 2, 3].map((s) => (
+            <div key={s} className="h-1.5 rounded-full transition-all" style={{ width: s === step ? 28 : 10, background: s <= step ? C.primary : C.border }} />
+          ))}
+        </div>
+        <Card className="p-6">
+          {step === 1 && (
+            <>
+              <div className="w-12 h-12 rounded-xl flex items-center justify-center mb-4" style={{ background: C.primarySoft }}>
+                <Building2 size={22} color={C.primary} />
+              </div>
+              <h2 className="text-xl font-bold mb-1" style={{ fontFamily: "Sora", color: C.ink }}>Crea tu negocio</h2>
+              <p className="text-sm mb-5" style={{ color: C.inkSoft }}>Empecemos por lo básico. Puedes cambiarlo después.</p>
+              <div className="space-y-4">
+                <Field label="Nombre del negocio">
+                  <Input autoFocus value={biz.name} onChange={(e) => setBiz({ ...biz, name: e.target.value })} placeholder="Ej: Tienda Doña Rosa" />
+                </Field>
+                <Field label="Tipo de negocio">
+                  <Select value={biz.type} onChange={(e) => setBiz({ ...biz, type: e.target.value })}>
+                    {["Tienda / Comercio", "Restaurante / Cafetería", "Servicios", "Ferretería", "Ropa y accesorios", "Otro"].map((t) => (
+                      <option key={t}>{t}</option>
+                    ))}
+                  </Select>
+                </Field>
+                <Field label="Moneda" hint="Por ahora solo peso colombiano (COP).">
+                  <Input value="Peso colombiano (COP)" disabled />
+                </Field>
+              </div>
+              <Btn className="w-full mt-6" size="lg" disabled={!canNext1} onClick={() => setStep(2)}>
+                Continuar <ChevronRight size={18} />
+              </Btn>
+            </>
+          )}
+          {step === 2 && (
+            <>
+              <div className="w-12 h-12 rounded-xl flex items-center justify-center mb-4" style={{ background: C.primarySoft }}>
+                <UserPlus size={22} color={C.primary} />
+              </div>
+              <h2 className="text-xl font-bold mb-1" style={{ fontFamily: "Sora", color: C.ink }}>Crea tu cuenta de administrador</h2>
+              <p className="text-sm mb-5" style={{ color: C.inkSoft }}>Con esta cuenta vas a controlar todo el negocio. Usa un PIN fácil de recordar.</p>
+              <div className="space-y-4">
+                <Field label="Tu nombre">
+                  <Input autoFocus value={admin.name} onChange={(e) => setAdmin({ ...admin, name: e.target.value })} placeholder="Ej: Rosa Martínez" />
+                </Field>
+                <Field label="PIN de acceso (4 a 6 dígitos)" hint="Lo usarás para entrar a la app. Guárdalo bien.">
+                  <Input inputMode="numeric" value={admin.pin} onChange={(e) => setAdmin({ ...admin, pin: e.target.value.replace(/\D/g, "").slice(0, 6) })} placeholder="Ej: 1234" />
+                </Field>
+              </div>
+              <div className="flex gap-2 mt-6">
+                <Btn variant="ghost" onClick={() => setStep(1)}><ChevronLeft size={18} /></Btn>
+                <Btn className="flex-1" size="lg" disabled={!canNext2} onClick={() => setStep(3)}>
+                  Continuar <ChevronRight size={18} />
+                </Btn>
+              </div>
+            </>
+          )}
+          {step === 3 && (
+            <>
+              <div className="w-12 h-12 rounded-xl flex items-center justify-center mb-4" style={{ background: C.primarySoft }}>
+                <Package size={22} color={C.primary} />
+              </div>
+              <h2 className="text-xl font-bold mb-1" style={{ fontFamily: "Sora", color: C.ink }}>Agrega tu primer producto</h2>
+              <p className="text-sm mb-5" style={{ color: C.inkSoft }}>Opcional — puedes hacerlo después desde Inventario.</p>
+              <div className="space-y-4">
+                <Field label="Nombre del producto">
+                  <Input value={firstProduct.name} onChange={(e) => setFirstProduct({ ...firstProduct, name: e.target.value })} placeholder="Ej: Coca-Cola 350ml" />
+                </Field>
+                <div className="grid grid-cols-2 gap-3">
+                  <Field label="Precio de venta">
+                    <Input inputMode="numeric" value={firstProduct.price} onChange={(e) => setFirstProduct({ ...firstProduct, price: e.target.value.replace(/\D/g, "") })} placeholder="3000" />
+                  </Field>
+                  <Field label="Cantidad inicial">
+                    <Input inputMode="numeric" value={firstProduct.stock} onChange={(e) => setFirstProduct({ ...firstProduct, stock: e.target.value.replace(/\D/g, "") })} placeholder="20" />
+                  </Field>
+                </div>
+              </div>
+              <div className="flex gap-2 mt-6">
+                <Btn variant="ghost" onClick={() => setStep(2)}><ChevronLeft size={18} /></Btn>
+                <Btn className="flex-1" size="lg" onClick={() => onDone(biz, admin, firstProduct)}>
+                  Empezar a usar la app <Check size={18} />
+                </Btn>
+              </div>
+              {!firstProduct.name && (
+                <button className="w-full text-center text-xs mt-3 underline" style={{ color: C.inkSoft }} onClick={() => onDone(biz, admin, null)}>
+                  Omitir por ahora
+                </button>
+              )}
+            </>
+          )}
+        </Card>
+      </div>
+    </div>
+  );
+}
+
+/* ============================================================
+   LOGIN (selector de perfil + PIN)
+   ============================================================ */
+function Login({ users, businessName, onLogin, onAddEmployee, canAddEmployee }) {
+  const [selected, setSelected] = useState(null);
+  const [pin, setPin] = useState("");
+  const [err, setErr] = useState("");
+
+  const tryLogin = () => {
+    const u = users.find((u) => u.id === selected);
+    if (u && u.pin === pin) { onLogin(u.id); return; }
+    setErr("PIN incorrecto. Inténtalo de nuevo.");
+    setPin("");
+  };
+
+  if (selected) {
+    const u = users.find((x) => x.id === selected);
+    return (
+      <div className="min-h-screen flex items-center justify-center px-5" style={{ background: C.bg }}>
+        <Card className="p-6 w-full max-w-sm text-center">
+          <div className="w-16 h-16 rounded-full mx-auto flex items-center justify-center text-xl font-bold mb-3" style={{ background: C.primarySoft, color: C.primary }}>
+            {u.name.slice(0, 1).toUpperCase()}
+          </div>
+          <p className="font-semibold" style={{ color: C.ink }}>{u.name}</p>
+          <p className="text-xs mb-5" style={{ color: C.inkSoft }}>{u.role === "admin" ? "Administrador" : "Empleado"}</p>
+          <Input
+            autoFocus
+            inputMode="numeric"
+            type="password"
+            value={pin}
+            onChange={(e) => { setPin(e.target.value.replace(/\D/g, "").slice(0, 6)); setErr(""); }}
+            onKeyDown={(e) => e.key === "Enter" && tryLogin()}
+            placeholder="Ingresa tu PIN"
+            className="text-center tracking-widest text-lg"
+          />
+          {err && <p className="text-xs mt-2" style={{ color: C.danger }}>{err}</p>}
+          <Btn className="w-full mt-4" size="lg" onClick={tryLogin} disabled={pin.length < 4}>
+            <Lock size={16} /> Entrar
+          </Btn>
+          <button className="text-xs mt-3 underline" style={{ color: C.inkSoft }} onClick={() => { setSelected(null); setPin(""); setErr(""); }}>
+            Elegir otro usuario
+          </button>
+        </Card>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen flex items-center justify-center px-5" style={{ background: C.bg }}>
+      <div className="w-full max-w-sm text-center">
+        <h1 className="text-xl font-bold mb-1" style={{ fontFamily: "Sora", color: C.ink }}>{businessName}</h1>
+        <p className="text-sm mb-6" style={{ color: C.inkSoft }}>¿Quién va a usar la aplicación?</p>
+        <div className="grid grid-cols-3 gap-3 mb-6">
+          {users.map((u) => (
+            <button key={u.id} onClick={() => setSelected(u.id)} className="flex flex-col items-center gap-2 p-3 rounded-2xl hover:opacity-80" style={{ background: C.surface, border: `1px solid ${C.border}` }}>
+              <div className="w-11 h-11 rounded-full flex items-center justify-center text-base font-bold" style={{ background: C.primarySoft, color: C.primary }}>
+                {u.name.slice(0, 1).toUpperCase()}
+              </div>
+              <span className="text-xs font-medium truncate w-full" style={{ color: C.ink }}>{u.name.split(" ")[0]}</span>
+            </button>
+          ))}
+        </div>
+        {canAddEmployee && (
+          <Btn variant="ghost" onClick={onAddEmployee}><UserPlus size={16} /> Agregar usuario</Btn>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* ============================================================
+   APP PRINCIPAL
+   ============================================================ */
+const TABS = [
+  { id: "dashboard", label: "Inicio", icon: LayoutDashboard, roles: ["admin", "empleado"] },
+  { id: "inventory", label: "Inventario", icon: Package, roles: ["admin", "empleado"] },
+  { id: "sales", label: "Ventas", icon: ShoppingCart, roles: ["admin", "empleado"] },
+  { id: "balance", label: "Balance", icon: Wallet, roles: ["admin"] },
+  { id: "employees", label: "Empleados", icon: Users, roles: ["admin"] },
+  { id: "settings", label: "Ajustes", icon: SettingsIcon, roles: ["admin"] },
+];
+
+export default function App() {
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [tab, setTab] = useState("dashboard");
+  const [toast, setToast] = useState(null);
+  const [userModal, setUserModal] = useState(false);
+
+  useEffect(() => {
+    loadData().then((d) => { setData(d); setLoading(false); });
+  }, []);
+
+  const notify = (msg, type = "success") => {
+    setToast({ msg, type });
+    setTimeout(() => setToast(null), 2600);
+  };
+
+  // guarda el estado completo en una sola llamada de almacenamiento
+  const save = useCallback(async (updater) => {
+    setData((prev) => {
+      const next = typeof updater === "function" ? updater(prev) : updater;
+      persist(next).then((ok) => { if (!ok) notify("No pudimos guardar los cambios. Revisa tu conexión e inténtalo de nuevo.", "error"); });
+      return next;
+    });
+  }, []);
+
+  if (loading || !data) {
+    return (
+      <div className="min-h-screen flex items-center justify-center" style={{ background: C.bg }}>
+        <p className="text-sm" style={{ color: C.inkSoft }}>Cargando…</p>
+      </div>
+    );
+  }
+
+  if (!data.business) {
+    return (
+      <>
+        <style>{FONT_IMPORT}{`* { font-family: 'Inter', sans-serif; } .font-sora{font-family:'Sora',sans-serif;}`}</style>
+        <Onboarding
+          onDone={(biz, admin, firstProduct) => {
+            const adminUser = { id: uid(), name: admin.name.trim(), pin: admin.pin, role: "admin" };
+            const products = firstProduct && firstProduct.name
+              ? [{
+                  id: uid(), name: firstProduct.name.trim(), sku: "", categoryId: null, description: "",
+                  stock: Number(firstProduct.stock) || 0, minStock: 3,
+                  costPrice: 0, salePrice: Number(firstProduct.price) || 0,
+                  supplier: "", active: true, image: null, createdAt: Date.now(),
+                }]
+              : [];
+            save({
+              ...emptyData(),
+              business: { name: biz.name.trim(), type: biz.type, currency: "COP" },
+              users: [adminUser],
+              sessionUserId: adminUser.id,
+              products,
+            });
+          }}
+        />
+      </>
+    );
+  }
+
+  const currentUser = data.users.find((u) => u.id === data.sessionUserId);
+
+  if (!currentUser) {
+    return (
+      <>
+        <style>{FONT_IMPORT}{`* { font-family: 'Inter', sans-serif; } .font-sora{font-family:'Sora',sans-serif;}`}</style>
+        <Login
+          users={data.users}
+          businessName={data.business.name}
+          canAddEmployee={false}
+          onLogin={(id) => save((d) => ({ ...d, sessionUserId: id }))}
+        />
+      </>
+    );
+  }
+
+  return (
+    <>
+      <style>{FONT_IMPORT}{`
+        * { font-family: 'Inter', sans-serif; }
+        .font-sora{ font-family:'Sora',sans-serif; }
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-thumb { background: ${C.border}; border-radius: 4px; }
+        input:focus, select:focus, textarea:focus { border-color: ${C.primary} !important; box-shadow: 0 0 0 3px ${C.primarySoft}; }
+      `}</style>
+      <MainApp data={data} save={save} notify={notify} currentUser={currentUser} tab={tab} setTab={setTab} />
+      <Toast toast={toast} />
+    </>
+  );
+}
+
+function MainApp({ data, save, notify, currentUser, tab, setTab }) {
+  const isAdmin = currentUser.role === "admin";
+  const visibleTabs = TABS.filter((t) => t.roles.includes(currentUser.role));
+
+  const logout = () => save((d) => ({ ...d, sessionUserId: null }));
+
+  return (
+    <div className="min-h-screen flex" style={{ background: C.bg }}>
+      {/* Sidebar (desktop) */}
+      <aside className="hidden md:flex flex-col w-60 shrink-0 px-4 py-6" style={{ background: C.surface, borderRight: `1px solid ${C.border}` }}>
+        <div className="flex items-center gap-2 px-2 mb-8">
+          <div className="w-9 h-9 rounded-xl flex items-center justify-center" style={{ background: C.primary }}>
+            <Building2 size={18} color="#fff" />
+          </div>
+          <div className="min-w-0">
+            <p className="font-bold text-sm truncate font-sora" style={{ color: C.ink }}>{data.business.name}</p>
+            <p className="text-xs truncate" style={{ color: C.inkSoft }}>{data.business.type}</p>
+          </div>
+        </div>
+        <nav className="flex-1 space-y-1">
+          {visibleTabs.map((t) => (
+            <button
+              key={t.id}
+              onClick={() => setTab(t.id)}
+              className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition"
+              style={{ background: tab === t.id ? C.primarySoft : "transparent", color: tab === t.id ? C.primary : C.inkSoft }}
+            >
+              <t.icon size={18} /> {t.label}
+            </button>
+          ))}
+        </nav>
+        <div className="pt-4 mt-4" style={{ borderTop: `1px solid ${C.border}` }}>
+          <div className="flex items-center gap-2 px-2 mb-3">
+            <div className="w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold" style={{ background: C.primarySoft, color: C.primary }}>
+              {currentUser.name.slice(0, 1).toUpperCase()}
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs font-semibold truncate" style={{ color: C.ink }}>{currentUser.name}</p>
+              <p className="text-[11px] truncate" style={{ color: C.inkSoft }}>{isAdmin ? "Administrador" : "Empleado"}</p>
+            </div>
+          </div>
+          <Btn variant="ghost" size="sm" className="w-full" onClick={logout}><LogOut size={15} /> Cerrar sesión</Btn>
+        </div>
+      </aside>
+
+      {/* Contenido */}
+      <div className="flex-1 min-w-0 pb-20 md:pb-0">
+        <header className="md:hidden flex items-center justify-between px-4 py-4 sticky top-0 z-20" style={{ background: C.surface, borderBottom: `1px solid ${C.border}` }}>
+          <div>
+            <p className="font-bold text-sm font-sora" style={{ color: C.ink }}>{data.business.name}</p>
+            <p className="text-[11px]" style={{ color: C.inkSoft }}>Hola, {currentUser.name.split(" ")[0]}</p>
+          </div>
+          <button onClick={logout} className="p-2 rounded-full" style={{ background: C.bg }}><LogOut size={16} /></button>
+        </header>
+
+        <main className="p-4 md:p-8 max-w-6xl mx-auto">
+          {tab === "dashboard" && <Dashboard data={data} isAdmin={isAdmin} />}
+          {tab === "inventory" && <Inventory data={data} save={save} notify={notify} isAdmin={isAdmin} currentUser={currentUser} />}
+          {tab === "sales" && <Sales data={data} save={save} notify={notify} currentUser={currentUser} />}
+          {tab === "balance" && isAdmin && <Balance data={data} save={save} notify={notify} currentUser={currentUser} />}
+          {tab === "employees" && isAdmin && <Employees data={data} save={save} notify={notify} />}
+          {tab === "settings" && isAdmin && <SettingsPanel data={data} save={save} notify={notify} />}
+        </main>
+      </div>
+
+      {/* Bottom nav (mobile) */}
+      <nav className="md:hidden fixed bottom-0 left-0 right-0 z-20 flex items-stretch" style={{ background: C.surface, borderTop: `1px solid ${C.border}` }}>
+        {visibleTabs.map((t) => (
+          <button key={t.id} onClick={() => setTab(t.id)} className="flex-1 flex flex-col items-center justify-center gap-1 py-2.5">
+            <t.icon size={20} color={tab === t.id ? C.primary : C.inkSoft} />
+            <span className="text-[10px] font-medium" style={{ color: tab === t.id ? C.primary : C.inkSoft }}>{t.label}</span>
+          </button>
+        ))}
+      </nav>
+    </div>
+  );
+}
+
+/* ============================================================
+   DASHBOARD
+   ============================================================ */
+function Dashboard({ data, isAdmin }) {
+  const today = new Date().toDateString();
+  const salesToday = data.sales.filter((s) => todayKey(s.createdAt) === today);
+  const incomeToday = data.financialMovements.filter((m) => todayKey(m.createdAt) === today && (m.type === "income" || m.type === "sale"));
+  const expenseToday = data.financialMovements.filter((m) => todayKey(m.createdAt) === today && m.type === "expense");
+  const totalIncomeToday = incomeToday.reduce((a, m) => a + m.amount, 0);
+  const totalExpenseToday = expenseToday.reduce((a, m) => a + m.amount, 0);
+  const profitToday = totalIncomeToday - totalExpenseToday;
+  const productsSoldToday = salesToday.reduce((a, s) => a + s.items.reduce((x, i) => x + i.qty, 0), 0);
+
+  const lowStock = data.products.filter((p) => p.active && p.stock > 0 && p.stock <= p.minStock);
+  const outStock = data.products.filter((p) => p.active && p.stock <= 0);
+
+  const last7 = useMemo(() => {
+    const arr = [];
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date();
+      d.setDate(d.getDate() - i);
+      const key = d.toDateString();
+      const total = data.sales.filter((s) => todayKey(s.createdAt) === key).reduce((a, s) => a + s.total, 0);
+      arr.push({ day: d.toLocaleDateString("es-CO", { weekday: "short" }), total });
+    }
+    return arr;
+  }, [data.sales]);
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-2xl font-bold font-sora" style={{ color: C.ink }}>Resumen de hoy</h1>
+        <p className="text-sm" style={{ color: C.inkSoft }}>{new Date().toLocaleDateString("es-CO", { weekday: "long", day: "numeric", month: "long" })}</p>
+      </div>
+
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <StatCard icon={ShoppingBag} label="Ventas de hoy" value={salesToday.length} tone="blue" />
+        <StatCard icon={ArrowUpCircle} label="Ingresos de hoy" value={fmtCOP(totalIncomeToday)} tone="success" />
+        {isAdmin && <StatCard icon={ArrowDownCircle} label="Egresos de hoy" value={fmtCOP(totalExpenseToday)} tone="danger" />}
+        {isAdmin && <StatCard icon={TrendingUp} label="Ganancia aprox." value={fmtCOP(profitToday)} tone={profitToday >= 0 ? "success" : "danger"} />}
+        <StatCard icon={Package} label="Productos vendidos" value={productsSoldToday} tone="accent" />
+      </div>
+
+      {(lowStock.length > 0 || outStock.length > 0) && (
+        <Card className="p-4">
+          <p className="font-semibold text-sm mb-3 font-sora" style={{ color: C.ink }}>Alertas de inventario</p>
+          <div className="space-y-2">
+            {outStock.slice(0, 4).map((p) => (
+              <div key={p.id} className="flex items-center justify-between">
+                <span className="text-sm flex items-center gap-2" style={{ color: C.ink }}><PackageX size={15} color={C.danger} /> {p.name}</span>
+                <Badge tone="danger">Agotado</Badge>
+              </div>
+            ))}
+            {lowStock.slice(0, 4).map((p) => (
+              <div key={p.id} className="flex items-center justify-between">
+                <span className="text-sm flex items-center gap-2" style={{ color: C.ink }}><PackageSearch size={15} color={C.warning} /> {p.name}</span>
+                <Badge tone="warning">Quedan {p.stock}</Badge>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
+
+      <Card className="p-4">
+        <p className="font-semibold text-sm mb-4 font-sora" style={{ color: C.ink }}>Ventas — últimos 7 días</p>
+        <div style={{ width: "100%", height: 220 }}>
+          <ResponsiveContainer>
+            <BarChart data={last7}>
+              <CartesianGrid strokeDasharray="3 3" stroke={C.border} vertical={false} />
+              <XAxis dataKey="day" tick={{ fontSize: 12, fill: C.inkSoft }} axisLine={false} tickLine={false} />
+              <YAxis tick={{ fontSize: 11, fill: C.inkSoft }} axisLine={false} tickLine={false} width={40} tickFormatter={(v) => (v >= 1000 ? `${v / 1000}k` : v)} />
+              <Tooltip formatter={(v) => fmtCOP(v)} contentStyle={{ borderRadius: 10, border: `1px solid ${C.border}`, fontSize: 13 }} />
+              <Bar dataKey="total" fill={C.primary} radius={[6, 6, 0, 0]} />
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+      </Card>
+
+      {/* Firma visual: tira que muestra el flujo conectado del sistema */}
+      <Card className="p-4">
+        <p className="font-semibold text-sm mb-4 font-sora" style={{ color: C.ink }}>Cómo se conecta tu negocio</p>
+        <div className="flex items-center justify-between flex-wrap gap-2">
+          {[
+            { icon: ShoppingCart, label: "Venta" },
+            { icon: Package, label: "Inventario" },
+            { icon: Wallet, label: "Balance" },
+            { icon: Clock, label: "Historial" },
+          ].map((s, i, arr) => (
+            <React.Fragment key={s.label}>
+              <div className="flex flex-col items-center gap-1.5">
+                <div className="w-10 h-10 rounded-full flex items-center justify-center" style={{ background: C.primarySoft }}>
+                  <s.icon size={17} color={C.primary} />
+                </div>
+                <span className="text-xs font-medium" style={{ color: C.inkSoft }}>{s.label}</span>
+              </div>
+              {i < arr.length - 1 && <div className="flex-1 h-px min-w-6" style={{ background: C.border }} />}
+            </React.Fragment>
+          ))}
+        </div>
+        <p className="text-xs mt-4" style={{ color: C.inkSoft }}>Cada venta que registras actualiza automáticamente el inventario, el balance y el historial — no tienes que hacer nada más.</p>
+      </Card>
+    </div>
+  );
+}
+
+function StatCard({ icon: Icon, label, value, tone }) {
+  const tones = { blue: C.blue, success: C.success, danger: C.danger, accent: C.accent };
+  const color = tones[tone] || C.primary;
+  return (
+    <Card className="p-4">
+      <div className="w-8 h-8 rounded-lg flex items-center justify-center mb-2.5" style={{ background: `${color}1A` }}>
+        <Icon size={16} color={color} />
+      </div>
+      <p className="text-lg font-bold font-sora truncate" style={{ color: C.ink }}>{value}</p>
+      <p className="text-xs" style={{ color: C.inkSoft }}>{label}</p>
+    </Card>
+  );
+}
+
+/* ============================================================
+   INVENTARIO
+   ============================================================ */
+function Inventory({ data, save, notify, isAdmin, currentUser }) {
+  const [query, setQuery] = useState("");
+  const [filterCat, setFilterCat] = useState("all");
+  const [editing, setEditing] = useState(null); // product or 'new'
+  const [movingProduct, setMovingProduct] = useState(null);
+  const [history, setHistory] = useState(null);
+
+  const filtered = data.products.filter((p) => {
+    const matchQ = p.name.toLowerCase().includes(query.toLowerCase()) || (p.sku || "").toLowerCase().includes(query.toLowerCase());
+    const matchC = filterCat === "all" || p.categoryId === filterCat;
+    return matchQ && matchC;
+  });
+
+  const saveProduct = (product) => {
+    save((d) => {
+      const exists = d.products.some((p) => p.id === product.id);
+      const products = exists ? d.products.map((p) => (p.id === product.id ? product : p)) : [...d.products, product];
+      return { ...d, products };
+    });
+    notify(editing === "new" ? "Producto agregado." : "Producto actualizado.");
+    setEditing(null);
+  };
+
+  const deactivate = (p) => {
+    save((d) => ({ ...d, products: d.products.map((x) => (x.id === p.id ? { ...x, active: !x.active } : x)) }));
+    notify(p.active ? "Producto desactivado." : "Producto activado.");
+  };
+
+  const removeProduct = (p) => {
+    if (!confirm(`¿Eliminar "${p.name}"? Esta acción no se puede deshacer.`)) return;
+    save((d) => ({ ...d, products: d.products.filter((x) => x.id !== p.id) }));
+    notify("Producto eliminado.");
+  };
+
+  const applyMovement = (product, type, qty, reason) => {
+    const delta = type === "in" ? qty : -qty;
+    if (type === "out" && product.stock + delta < 0) {
+      notify("No hay suficiente stock para esa salida.", "error");
+      return;
+    }
+    save((d) => ({
+      ...d,
+      products: d.products.map((p) => (p.id === product.id ? { ...p, stock: p.stock + delta } : p)),
+      inventoryMovements: [
+        { id: uid(), productId: product.id, type, qty, reason, userId: currentUser.id, createdAt: Date.now() },
+        ...d.inventoryMovements,
+      ],
+    }));
+    notify("Movimiento registrado.");
+    setMovingProduct(null);
+  };
+
+  return (
+    <div className="space-y-5">
+      <div className="flex items-center justify-between flex-wrap gap-3">
+        <div>
+          <h1 className="text-2xl font-bold font-sora" style={{ color: C.ink }}>Inventario</h1>
+          <p className="text-sm" style={{ color: C.inkSoft }}>{data.products.length} productos registrados</p>
+        </div>
+        {isAdmin && <Btn onClick={() => setEditing("new")}><Plus size={17} /> Agregar producto</Btn>}
+      </div>
+
+      <div className="flex gap-2 flex-wrap">
+        <div className="relative flex-1 min-w-[180px]">
+          <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2" color={C.inkSoft} />
+          <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Buscar por nombre o SKU…" style={{ paddingLeft: 36 }} />
+        </div>
+        <Select value={filterCat} onChange={(e) => setFilterCat(e.target.value)} style={{ width: 170 }}>
+          <option value="all">Todas las categorías</option>
+          {data.categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+        </Select>
+      </div>
+
+      {filtered.length === 0 ? (
+        <Card><EmptyState icon={Package} title="No hay productos" subtitle="Agrega tu primer producto para empezar a vender." action={isAdmin && <Btn onClick={() => setEditing("new")}><Plus size={16} /> Agregar producto</Btn>} /></Card>
+      ) : (
+        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          {filtered.map((p) => (
+            <Card key={p.id} className="p-4" style={{ opacity: p.active ? 1 : 0.55 }}>
+              <div className="flex gap-3">
+                <div className="w-14 h-14 rounded-xl shrink-0 flex items-center justify-center overflow-hidden" style={{ background: C.bg }}>
+                  {p.image ? <img src={p.image} alt="" className="w-full h-full object-cover" /> : <Package size={20} color={C.inkSoft} />}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="font-semibold text-sm truncate" style={{ color: C.ink }}>{p.name}</p>
+                  <p className="text-xs truncate" style={{ color: C.inkSoft }}>{p.sku || "Sin SKU"}</p>
+                  <p className="text-sm font-bold mt-0.5" style={{ color: C.primary }}>{fmtCOP(p.salePrice)}</p>
+                </div>
+              </div>
+              <div className="flex items-center justify-between mt-3">
+                <div className="text-xs">
+                  <span className="font-semibold" style={{ color: C.ink }}>{p.stock}</span>{" "}
+                  <span style={{ color: C.inkSoft }}>en stock</span>
+                </div>
+                {p.stock <= 0 ? <Badge tone="danger">Agotado</Badge> : p.stock <= p.minStock ? <Badge tone="warning">Stock bajo</Badge> : <Badge tone="success">Disponible</Badge>}
+              </div>
+              <div className="flex gap-1.5 mt-3">
+                <Btn size="sm" variant="subtle" className="flex-1" onClick={() => setMovingProduct(p)}><Plus size={14} /> Stock</Btn>
+                <Btn size="sm" variant="subtle" className="flex-1" onClick={() => setHistory(p)}><Clock size={14} /> Historial</Btn>
+                {isAdmin && (
+                  <>
+                    <button onClick={() => setEditing(p)} className="p-2 rounded-lg" style={{ background: C.bg }}><Pencil size={14} color={C.inkSoft} /></button>
+                    <button onClick={() => removeProduct(p)} className="p-2 rounded-lg" style={{ background: C.dangerSoft }}><Trash2 size={14} color={C.danger} /></button>
+                  </>
+                )}
+              </div>
+            </Card>
+          ))}
+        </div>
+      )}
+
+      {editing && (
+        <ProductModal
+          product={editing === "new" ? null : editing}
+          categories={data.categories}
+          onSave={saveProduct}
+          onClose={() => setEditing(null)}
+          onToggleActive={editing !== "new" ? () => deactivate(editing) : null}
+        />
+      )}
+
+      {movingProduct && (
+        <StockMoveModal product={movingProduct} onApply={applyMovement} onClose={() => setMovingProduct(null)} />
+      )}
+
+      {history && (
+        <Modal title={`Historial — ${history.name}`} onClose={() => setHistory(null)}>
+          <div className="space-y-1 -mx-2">
+            {data.inventoryMovements.filter((m) => m.productId === history.id).length === 0 && (
+              <p className="text-sm text-center py-6" style={{ color: C.inkSoft }}>Sin movimientos todavía.</p>
+            )}
+            {data.inventoryMovements.filter((m) => m.productId === history.id).map((m) => (
+              <LedgerRow
+                key={m.id}
+                colorTone={m.type === "in" ? "success" : "danger"}
+                icon={m.type === "in" ? ArrowUpCircle : ArrowDownCircle}
+                title={m.reason || (m.type === "in" ? "Entrada de mercancía" : "Salida de mercancía")}
+                subtitle={new Date(m.createdAt).toLocaleString("es-CO")}
+                amount={`${m.type === "in" ? "+" : "-"}${m.qty}`}
+                amountTone={m.type === "in" ? "success" : "danger"}
+              />
+            ))}
+          </div>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+function ProductModal({ product, categories, onSave, onClose, onToggleActive }) {
+  const [form, setForm] = useState(
+    product || {
+      id: uid(), name: "", sku: "", categoryId: categories[0]?.id || null, description: "",
+      stock: 0, minStock: 3, costPrice: 0, salePrice: 0, supplier: "", active: true, image: null, createdAt: Date.now(),
+    }
+  );
+
+  const handleImage = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const canvas = document.createElement("canvas");
+        const size = 160;
+        canvas.width = size; canvas.height = size;
+        const ctx = canvas.getContext("2d");
+        const scale = Math.max(size / img.width, size / img.height);
+        const w = img.width * scale, h = img.height * scale;
+        ctx.drawImage(img, (size - w) / 2, (size - h) / 2, w, h);
+        setForm((f) => ({ ...f, image: canvas.toDataURL("image/jpeg", 0.7) }));
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const valid = form.name.trim().length > 0 && Number(form.salePrice) >= 0;
+
+  return (
+    <Modal title={product ? "Editar producto" : "Nuevo producto"} onClose={onClose} wide>
+      <div className="grid md:grid-cols-[120px_1fr] gap-5">
+        <div className="flex flex-col items-center gap-2">
+          <div className="w-24 h-24 rounded-xl overflow-hidden flex items-center justify-center" style={{ background: C.bg }}>
+            {form.image ? <img src={form.image} className="w-full h-full object-cover" alt="" /> : <Package size={26} color={C.inkSoft} />}
+          </div>
+          <label className="text-xs font-semibold cursor-pointer underline" style={{ color: C.primary }}>
+            Subir foto
+            <input type="file" accept="image/*" capture="environment" onChange={handleImage} className="hidden" />
+          </label>
+        </div>
+        <div className="space-y-3">
+          <Field label="Nombre del producto"><Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Ej: Coca-Cola 350ml" /></Field>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Código / SKU"><Input value={form.sku} onChange={(e) => setForm({ ...form, sku: e.target.value })} /></Field>
+            <Field label="Categoría">
+              <Select value={form.categoryId || ""} onChange={(e) => setForm({ ...form, categoryId: e.target.value || null })}>
+                <option value="">Sin categoría</option>
+                {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </Select>
+            </Field>
+          </div>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-3 mt-4">
+        <Field label="Precio de compra"><Input inputMode="numeric" value={form.costPrice} onChange={(e) => setForm({ ...form, costPrice: Number(e.target.value.replace(/\D/g, "")) })} /></Field>
+        <Field label="Precio de venta"><Input inputMode="numeric" value={form.salePrice} onChange={(e) => setForm({ ...form, salePrice: Number(e.target.value.replace(/\D/g, "")) })} /></Field>
+        <Field label="Cantidad disponible"><Input inputMode="numeric" value={form.stock} onChange={(e) => setForm({ ...form, stock: Number(e.target.value.replace(/\D/g, "")) })} disabled={!!product} /></Field>
+        <Field label="Stock mínimo" hint="Debajo de esto se avisa 'stock bajo'."><Input inputMode="numeric" value={form.minStock} onChange={(e) => setForm({ ...form, minStock: Number(e.target.value.replace(/\D/g, "")) })} /></Field>
+        <Field label="Proveedor"><Input value={form.supplier} onChange={(e) => setForm({ ...form, supplier: e.target.value })} /></Field>
+      </div>
+      <div className="mt-3">
+        <Field label="Descripción"><TextArea rows={2} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></Field>
+      </div>
+      {product && (
+        <p className="text-xs mt-2" style={{ color: C.inkSoft }}>Para cambiar la cantidad disponible usa el botón "Stock" en la tarjeta del producto — así queda registrado el movimiento.</p>
+      )}
+
+      <div className="flex items-center gap-2 mt-6">
+        <Btn className="flex-1" onClick={() => valid && onSave(form)} disabled={!valid}><Save size={16} /> Guardar</Btn>
+        {onToggleActive && (
+          <Btn variant="ghost" onClick={onToggleActive}>{product.active ? "Desactivar" : "Activar"}</Btn>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
+function StockMoveModal({ product, onApply, onClose }) {
+  const [type, setType] = useState("in");
+  const [qty, setQty] = useState("");
+  const [reason, setReason] = useState("");
+  return (
+    <Modal title={`Ajustar stock — ${product.name}`} onClose={onClose}>
+      <div className="flex gap-2 mb-4">
+        <button onClick={() => setType("in")} className="flex-1 py-2.5 rounded-xl text-sm font-semibold" style={{ background: type === "in" ? C.successSoft : C.bg, color: type === "in" ? C.success : C.inkSoft }}>
+          <ArrowUpCircle size={15} className="inline mr-1" /> Entrada
+        </button>
+        <button onClick={() => setType("out")} className="flex-1 py-2.5 rounded-xl text-sm font-semibold" style={{ background: type === "out" ? C.dangerSoft : C.bg, color: type === "out" ? C.danger : C.inkSoft }}>
+          <ArrowDownCircle size={15} className="inline mr-1" /> Salida
+        </button>
+      </div>
+      <div className="space-y-3">
+        <Field label="Cantidad"><Input inputMode="numeric" autoFocus value={qty} onChange={(e) => setQty(e.target.value.replace(/\D/g, ""))} /></Field>
+        <Field label="Motivo" hint="Ej: Compra de mercancía, ajuste manual, producto dañado…">
+          <Input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Compra de mercancía" />
+        </Field>
+      </div>
+      <Btn className="w-full mt-5" disabled={!qty || Number(qty) <= 0} onClick={() => onApply(product, type, Number(qty), reason || (type === "in" ? "Entrada de mercancía" : "Ajuste manual"))}>
+        Confirmar movimiento
+      </Btn>
+    </Modal>
+  );
+}
+
+/* ============================================================
+   VENTAS
+   ============================================================ */
+function Sales({ data, save, notify, currentUser }) {
+  const [query, setQuery] = useState("");
+  const [cart, setCart] = useState([]); // { productId, name, price, qty, maxStock, allowOversell }
+  const [payment, setPayment] = useState(data.paymentMethods[0]);
+  const [historyOpen, setHistoryOpen] = useState(false);
+
+  const results = data.products.filter((p) => p.active && p.name.toLowerCase().includes(query.toLowerCase())).slice(0, 8);
+
+  const addToCart = (p) => {
+    setCart((c) => {
+      const exists = c.find((i) => i.productId === p.id);
+      if (exists) {
+        if (exists.qty + 1 > p.stock) { notify("No hay suficiente stock disponible.", "error"); return c; }
+        return c.map((i) => (i.productId === p.id ? { ...i, qty: i.qty + 1 } : i));
+      }
+      if (p.stock < 1) { notify("Este producto está agotado.", "error"); return c; }
+      return [...c, { productId: p.id, name: p.name, price: p.salePrice, qty: 1, maxStock: p.stock }];
+    });
+    setQuery("");
+  };
+
+  const changeQty = (productId, delta) => {
+    setCart((c) => c.map((i) => {
+      if (i.productId !== productId) return i;
+      const next = i.qty + delta;
+      if (next < 1) return i;
+      if (next > i.maxStock) { notify("No hay suficiente stock disponible.", "error"); return i; }
+      return { ...i, qty: next };
+    }));
+  };
+
+  const removeItem = (productId) => setCart((c) => c.filter((i) => i.productId !== productId));
+
+  const total = cart.reduce((a, i) => a + i.price * i.qty, 0);
+
+  const confirmSale = () => {
+    if (cart.length === 0) return;
+    for (const item of cart) {
+      const p = data.products.find((x) => x.id === item.productId);
+      if (!p || p.stock < item.qty) {
+        notify(`No hay suficiente stock de "${item.name}".`, "error");
+        return;
+      }
+    }
+    const saleNumber = (data.saleCounter || 0) + 1;
+    const saleId = uid();
+    const now = Date.now();
+    save((d) => ({
+      ...d,
+      saleCounter: saleNumber,
+      products: d.products.map((p) => {
+        const item = cart.find((i) => i.productId === p.id);
+        return item ? { ...p, stock: p.stock - item.qty } : p;
+      }),
+      sales: [{ id: saleId, number: saleNumber, items: cart.map(({ productId, name, price, qty }) => ({ productId, name, unitPrice: price, qty, subtotal: price * qty })), total, paymentMethod: payment, userId: currentUser.id, createdAt: now }, ...d.sales],
+      inventoryMovements: [
+        ...cart.map((i) => ({ id: uid(), productId: i.productId, type: "out", qty: i.qty, reason: `Venta #${saleNumber}`, userId: currentUser.id, createdAt: now })),
+        ...d.inventoryMovements,
+      ],
+      financialMovements: [
+        { id: uid(), type: "sale", concept: `Venta #${saleNumber}`, category: "Ventas", amount: total, userId: currentUser.id, createdAt: now, refSaleId: saleId },
+        ...d.financialMovements,
+      ],
+    }));
+    notify(`Venta #${saleNumber} registrada por ${fmtCOP(total)}.`);
+    setCart([]);
+  };
+
+  return (
+    <div className="space-y-5">
+      <div className="flex items-center justify-between flex-wrap gap-3">
+        <div>
+          <h1 className="text-2xl font-bold font-sora" style={{ color: C.ink }}>Registrar venta</h1>
+          <p className="text-sm" style={{ color: C.inkSoft }}>Busca un producto y agrégalo al carrito.</p>
+        </div>
+        <Btn variant="ghost" onClick={() => setHistoryOpen(true)}><Clock size={16} /> Historial de ventas</Btn>
+      </div>
+
+      <div className="grid md:grid-cols-[1fr_360px] gap-5">
+        <Card className="p-4">
+          <div className="relative mb-3">
+            <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2" color={C.inkSoft} />
+            <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Buscar producto…" style={{ paddingLeft: 36 }} autoFocus />
+          </div>
+          {query && results.length === 0 && <p className="text-sm text-center py-6" style={{ color: C.inkSoft }}>No se encontraron productos.</p>}
+          <div className="grid sm:grid-cols-2 gap-2">
+            {(query ? results : data.products.filter((p) => p.active).slice(0, 8)).map((p) => (
+              <button key={p.id} onClick={() => addToCart(p)} disabled={p.stock < 1} className="flex items-center gap-3 p-2.5 rounded-xl text-left disabled:opacity-40" style={{ background: C.bg }}>
+                <div className="w-10 h-10 rounded-lg overflow-hidden flex items-center justify-center shrink-0" style={{ background: C.surface }}>
+                  {p.image ? <img src={p.image} className="w-full h-full object-cover" alt="" /> : <Package size={16} color={C.inkSoft} />}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-medium truncate" style={{ color: C.ink }}>{p.name}</p>
+                  <p className="text-xs" style={{ color: C.inkSoft }}>{fmtCOP(p.salePrice)} · {p.stock} disp.</p>
+                </div>
+              </button>
+            ))}
+          </div>
+        </Card>
+
+        <Card className="p-4 h-fit md:sticky md:top-4">
+          <p className="font-semibold text-sm mb-3 font-sora" style={{ color: C.ink }}>Carrito</p>
+          {cart.length === 0 ? (
+            <p className="text-sm text-center py-8" style={{ color: C.inkSoft }}>Agrega productos para iniciar la venta.</p>
+          ) : (
+            <div className="space-y-3 mb-4">
+              {cart.map((i) => (
+                <div key={i.productId} className="flex items-center gap-2">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-medium truncate" style={{ color: C.ink }}>{i.name}</p>
+                    <p className="text-xs" style={{ color: C.inkSoft }}>{fmtCOP(i.price)} c/u</p>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button onClick={() => changeQty(i.productId, -1)} className="w-6 h-6 rounded-full flex items-center justify-center" style={{ background: C.bg }}><Minus size={12} /></button>
+                    <span className="text-sm font-semibold w-5 text-center">{i.qty}</span>
+                    <button onClick={() => changeQty(i.productId, 1)} className="w-6 h-6 rounded-full flex items-center justify-center" style={{ background: C.bg }}><Plus size={12} /></button>
+                  </div>
+                  <button onClick={() => removeItem(i.productId)}><X size={14} color={C.inkSoft} /></button>
+                </div>
+              ))}
+            </div>
+          )}
+          <Field label="Método de pago">
+            <Select value={payment} onChange={(e) => setPayment(e.target.value)}>
+              {data.paymentMethods.map((m) => <option key={m}>{m}</option>)}
+            </Select>
+          </Field>
+          <div className="flex items-center justify-between mt-4 mb-3">
+            <span className="text-sm font-medium" style={{ color: C.inkSoft }}>Total</span>
+            <span className="text-xl font-bold font-sora" style={{ color: C.ink }}>{fmtCOP(total)}</span>
+          </div>
+          <Btn className="w-full" size="lg" disabled={cart.length === 0} onClick={confirmSale}><Check size={18} /> Confirmar venta</Btn>
+        </Card>
+      </div>
+
+      {historyOpen && (
+        <Modal title="Historial de ventas" onClose={() => setHistoryOpen(false)} wide>
+          {data.sales.length === 0 ? (
+            <p className="text-sm text-center py-8" style={{ color: C.inkSoft }}>Todavía no hay ventas registradas.</p>
+          ) : (
+            <div className="space-y-1">
+              {data.sales.map((s) => (
+                <LedgerRow
+                  key={s.id}
+                  colorTone="blue"
+                  icon={ShoppingCart}
+                  title={`Venta #${s.number} · ${s.items.length} producto${s.items.length !== 1 ? "s" : ""}`}
+                  subtitle={`${new Date(s.createdAt).toLocaleString("es-CO")} · ${s.paymentMethod}`}
+                  amount={fmtCOP(s.total)}
+                />
+              ))}
+            </div>
+          )}
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+/* ============================================================
+   BALANCE
+   ============================================================ */
+function Balance({ data, save, notify, currentUser }) {
+  const [reportType, setReportType] = useState(null); // 'income' | 'expense'
+  const [range, setRange] = useState("today");
+  const [typeFilter, setTypeFilter] = useState("all");
+
+  const inRange = (ts) => {
+    const d = new Date(ts), now = new Date();
+    if (range === "today") return d.toDateString() === now.toDateString();
+    if (range === "week") { const wk = new Date(now); wk.setDate(now.getDate() - 7); return d >= wk; }
+    if (range === "month") return d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
+    return true;
+  };
+
+  const moves = data.financialMovements.filter((m) => inRange(m.createdAt) && (typeFilter === "all" || m.type === typeFilter));
+
+  const income = data.financialMovements.filter((m) => inRange(m.createdAt) && (m.type === "income" || m.type === "sale"));
+  const salesIncome = income.filter((m) => m.type === "sale").reduce((a, m) => a + m.amount, 0);
+  const otherIncome = income.filter((m) => m.type === "income").reduce((a, m) => a + m.amount, 0);
+  const expenses = data.financialMovements.filter((m) => inRange(m.createdAt) && m.type === "expense");
+  const totalExpense = expenses.reduce((a, m) => a + m.amount, 0);
+  const totalIncome = salesIncome + otherIncome;
+  const balanceTotal = totalIncome - totalExpense;
+
+  const addMovement = (form) => {
+    save((d) => ({
+      ...d,
+      financialMovements: [
+        { id: uid(), type: reportType, concept: form.concept, category: form.category, amount: Number(form.amount), description: form.description, userId: currentUser.id, createdAt: form.date ? new Date(form.date).getTime() : Date.now() },
+        ...d.financialMovements,
+      ],
+    }));
+    notify(reportType === "income" ? "Ingreso registrado." : "Egreso registrado.");
+    setReportType(null);
+  };
+
+  return (
+    <div className="space-y-5">
+      <div className="flex items-center justify-between flex-wrap gap-3">
+        <div>
+          <h1 className="text-2xl font-bold font-sora" style={{ color: C.ink }}>Balance</h1>
+          <p className="text-sm" style={{ color: C.inkSoft }}>Control financiero del negocio</p>
+        </div>
+        <div className="flex gap-2">
+          <Btn variant="ghost" onClick={() => setReportType("expense")}><ArrowDownCircle size={16} color={C.danger} /> Reportar egreso</Btn>
+          <Btn onClick={() => setReportType("income")}><ArrowUpCircle size={16} /> Reportar ingreso</Btn>
+        </div>
+      </div>
+
+      <div className="flex gap-2 flex-wrap">
+        {[["today", "Hoy"], ["week", "Esta semana"], ["month", "Este mes"], ["all", "Todo"]].map(([v, l]) => (
+          <button key={v} onClick={() => setRange(v)} className="px-3.5 py-1.5 rounded-full text-xs font-semibold" style={{ background: range === v ? C.primary : C.surface, color: range === v ? "#fff" : C.inkSoft, border: `1px solid ${range === v ? C.primary : C.border}` }}>
+            {l}
+          </button>
+        ))}
+      </div>
+
+      <div className="grid md:grid-cols-3 gap-3">
+        <Card className="p-4">
+          <p className="text-xs font-semibold mb-2" style={{ color: C.success }}>INGRESOS</p>
+          <div className="flex justify-between text-sm mb-1"><span style={{ color: C.inkSoft }}>Ventas</span><span className="font-semibold" style={{ color: C.ink }}>{fmtCOP(salesIncome)}</span></div>
+          <div className="flex justify-between text-sm"><span style={{ color: C.inkSoft }}>Otros ingresos</span><span className="font-semibold" style={{ color: C.ink }}>{fmtCOP(otherIncome)}</span></div>
+          <div className="mt-3 pt-3 flex justify-between font-bold" style={{ borderTop: `1px solid ${C.border}`, color: C.success }}>
+            <span>Total</span><span>{fmtCOP(totalIncome)}</span>
+          </div>
+        </Card>
+        <Card className="p-4">
+          <p className="text-xs font-semibold mb-2" style={{ color: C.danger }}>EGRESOS</p>
+          {Object.entries(expenses.reduce((acc, m) => { acc[m.category || "Otros"] = (acc[m.category || "Otros"] || 0) + m.amount; return acc; }, {})).slice(0, 3).map(([cat, amt]) => (
+            <div key={cat} className="flex justify-between text-sm mb-1"><span style={{ color: C.inkSoft }}>{cat}</span><span className="font-semibold" style={{ color: C.ink }}>{fmtCOP(amt)}</span></div>
+          ))}
+          {expenses.length === 0 && <p className="text-sm" style={{ color: C.inkSoft }}>Sin egresos en este período.</p>}
+          <div className="mt-3 pt-3 flex justify-between font-bold" style={{ borderTop: `1px solid ${C.border}`, color: C.danger }}>
+            <span>Total</span><span>{fmtCOP(totalExpense)}</span>
+          </div>
+        </Card>
+        <Card className="p-4" style={{ background: C.primary }}>
+          <p className="text-xs font-semibold mb-2" style={{ color: "#fff9" }}>BALANCE</p>
+          <p className="text-3xl font-bold font-sora mt-4" style={{ color: "#fff" }}>{fmtCOP(balanceTotal)}</p>
+          <p className="text-xs mt-1" style={{ color: "#fff9" }}>{range === "today" ? "Hoy" : range === "week" ? "Esta semana" : range === "month" ? "Este mes" : "Histórico"}</p>
+        </Card>
+      </div>
+
+      <Card className="p-4">
+        <div className="flex items-center justify-between mb-3">
+          <p className="font-semibold text-sm font-sora" style={{ color: C.ink }}>Historial financiero</p>
+          <Select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} style={{ width: 160 }}>
+            <option value="all">Todos los tipos</option>
+            <option value="sale">Ventas</option>
+            <option value="income">Ingresos</option>
+            <option value="expense">Egresos</option>
+          </Select>
+        </div>
+        {moves.length === 0 ? (
+          <p className="text-sm text-center py-6" style={{ color: C.inkSoft }}>No hay movimientos en este período.</p>
+        ) : (
+          <div className="space-y-1">
+            {moves.map((m) => (
+              <LedgerRow
+                key={m.id}
+                colorTone={m.type === "expense" ? "danger" : m.type === "sale" ? "blue" : "success"}
+                icon={m.type === "expense" ? ArrowDownCircle : m.type === "sale" ? ShoppingCart : ArrowUpCircle}
+                title={m.concept}
+                subtitle={`${new Date(m.createdAt).toLocaleString("es-CO")}${m.category ? ` · ${m.category}` : ""}`}
+                amount={`${m.type === "expense" ? "-" : "+"}${fmtCOP(m.amount)}`}
+                amountTone={m.type === "expense" ? "danger" : "success"}
+              />
+            ))}
+          </div>
+        )}
+      </Card>
+
+      {reportType && (
+        <ReportModal type={reportType} onSave={addMovement} onClose={() => setReportType(null)} />
+      )}
+    </div>
+  );
+}
+
+function ReportModal({ type, onSave, onClose }) {
+  const [form, setForm] = useState({ concept: "", category: "", amount: "", description: "", date: "" });
+  const isIncome = type === "income";
+  const categories = isIncome ? ["Préstamo", "Aporte de socio", "Otros ingresos"] : ["Compra de mercancía", "Servicios", "Transporte", "Arriendo", "Otros egresos"];
+  const valid = form.concept.trim() && Number(form.amount) > 0;
+  return (
+    <Modal title={isIncome ? "Reportar ingreso" : "Reportar egreso"} onClose={onClose}>
+      <div className="space-y-3">
+        <Field label="Concepto"><Input autoFocus value={form.concept} onChange={(e) => setForm({ ...form, concept: e.target.value })} placeholder={isIncome ? "Ej: Préstamo recibido" : "Ej: Compra de mercancía"} /></Field>
+        <Field label="Categoría">
+          <Select value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>
+            <option value="">Selecciona una categoría</option>
+            {categories.map((c) => <option key={c}>{c}</option>)}
+          </Select>
+        </Field>
+        <Field label="Valor"><Input inputMode="numeric" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value.replace(/\D/g, "") })} placeholder="0" /></Field>
+        <Field label="Fecha"><Input type="date" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} /></Field>
+        <Field label="Descripción (opcional)"><TextArea rows={2} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></Field>
+      </div>
+      <Btn className="w-full mt-5" variant={isIncome ? "primary" : "danger"} disabled={!valid} onClick={() => onSave(form)}>Guardar {isIncome ? "ingreso" : "egreso"}</Btn>
+    </Modal>
+  );
+}
+
+/* ============================================================
+   EMPLEADOS
+   ============================================================ */
+function Employees({ data, save, notify }) {
+  const [editing, setEditing] = useState(null);
+
+  const saveEmployee = (emp) => {
+    save((d) => {
+      const exists = d.employees.some((e) => e.id === emp.id);
+      const employees = exists ? d.employees.map((e) => (e.id === emp.id ? emp : e)) : [...d.employees, emp];
+      return { ...d, employees };
+    });
+    notify(editing === "new" ? "Empleado agregado." : "Empleado actualizado.");
+    setEditing(null);
+  };
+
+  const removeEmployee = (emp) => {
+    if (!confirm(`¿Eliminar a "${emp.fullName}"?`)) return;
+    save((d) => ({ ...d, employees: d.employees.map((e) => (e.id === emp.id ? { ...e, active: false } : e)) }));
+    notify("Empleado desactivado.");
+  };
+
+  return (
+    <div className="space-y-5">
+      <div className="flex items-center justify-between flex-wrap gap-3">
+        <div>
+          <h1 className="text-2xl font-bold font-sora" style={{ color: C.ink }}>Empleados</h1>
+          <p className="text-sm" style={{ color: C.inkSoft }}>{data.employees.filter((e) => e.active).length} activos</p>
+        </div>
+        <Btn onClick={() => setEditing("new")}><Plus size={17} /> Agregar empleado</Btn>
+      </div>
+
+      {data.employees.length === 0 ? (
+        <Card><EmptyState icon={Users} title="No hay empleados registrados" subtitle="Agrega a tu equipo para llevar el control de horarios y honorarios." action={<Btn onClick={() => setEditing("new")}><Plus size={16} /> Agregar empleado</Btn>} /></Card>
+      ) : (
+        <div className="grid sm:grid-cols-2 gap-3">
+          {data.employees.map((e) => (
+            <Card key={e.id} className="p-4" style={{ opacity: e.active ? 1 : 0.5 }}>
+              <div className="flex items-start justify-between">
+                <div className="flex items-center gap-3">
+                  <div className="w-11 h-11 rounded-full flex items-center justify-center font-bold" style={{ background: C.primarySoft, color: C.primary }}>
+                    {e.fullName.slice(0, 1).toUpperCase()}
+                  </div>
+                  <div>
+                    <p className="font-semibold text-sm" style={{ color: C.ink }}>{e.fullName}</p>
+                    <p className="text-xs" style={{ color: C.inkSoft }}>{e.position}</p>
+                  </div>
+                </div>
+                {!e.active && <Badge tone="neutral">Inactivo</Badge>}
+              </div>
+              <div className="grid grid-cols-2 gap-2 mt-3 text-xs">
+                <div><p style={{ color: C.inkSoft }}>Tiempo trabajando</p><p className="font-semibold" style={{ color: C.ink }}>{tenureLabel(e.hireDate)}</p></div>
+                <div><p style={{ color: C.inkSoft }}>Honorarios</p><p className="font-semibold" style={{ color: C.ink }}>{fmtCOP(e.salary)} / {e.paymentType}</p></div>
+              </div>
+              <div className="flex gap-1.5 mt-3">
+                <Btn size="sm" variant="subtle" className="flex-1" onClick={() => setEditing(e)}><Pencil size={13} /> Editar</Btn>
+                <button onClick={() => removeEmployee(e)} className="p-2 rounded-lg" style={{ background: C.dangerSoft }}><Trash2 size={14} color={C.danger} /></button>
+              </div>
+            </Card>
+          ))}
+        </div>
+      )}
+
+      {editing && <EmployeeModal employee={editing === "new" ? null : editing} onSave={saveEmployee} onClose={() => setEditing(null)} />}
+    </div>
+  );
+}
+
+function EmployeeModal({ employee, onSave, onClose }) {
+  const [form, setForm] = useState(
+    employee || {
+      id: uid(), fullName: "", idNumber: "", phone: "", email: "", address: "",
+      hireDate: new Date().toISOString().slice(0, 10), position: "", salary: 0, paymentType: "Mensual",
+      active: true, photo: null,
+      schedule: DAYS.map((d) => ({ day: d, off: d === "Domingo", start: "08:00", end: d === "Sábado" ? "13:00" : "17:00" })),
+    }
+  );
+
+  const updateDay = (idx, patch) => setForm((f) => ({ ...f, schedule: f.schedule.map((s, i) => (i === idx ? { ...s, ...patch } : s)) }));
+
+  const valid = form.fullName.trim() && form.position.trim();
+
+  return (
+    <Modal title={employee ? "Editar empleado" : "Nuevo empleado"} onClose={onClose} wide>
+      <div className="grid md:grid-cols-2 gap-3">
+        <Field label="Nombre completo"><Input value={form.fullName} onChange={(e) => setForm({ ...form, fullName: e.target.value })} /></Field>
+        <Field label="Número de cédula"><Input value={form.idNumber} onChange={(e) => setForm({ ...form, idNumber: e.target.value })} /></Field>
+        <Field label="Teléfono"><Input value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} /></Field>
+        <Field label="Correo electrónico"><Input type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></Field>
+        <Field label="Cargo"><Input value={form.position} onChange={(e) => setForm({ ...form, position: e.target.value })} placeholder="Ej: Vendedor" /></Field>
+        <Field label="Fecha de ingreso"><Input type="date" value={form.hireDate} onChange={(e) => setForm({ ...form, hireDate: e.target.value })} /></Field>
+        <Field label="Honorarios / salario"><Input inputMode="numeric" value={form.salary} onChange={(e) => setForm({ ...form, salary: Number(e.target.value.replace(/\D/g, "")) })} /></Field>
+        <Field label="Tipo de pago">
+          <Select value={form.paymentType} onChange={(e) => setForm({ ...form, paymentType: e.target.value })}>
+            {["Mensual", "Quincenal", "Semanal", "Por horas", "Por comisión"].map((t) => <option key={t}>{t}</option>)}
+          </Select>
+        </Field>
+      </div>
+
+      {employee && <p className="text-xs mt-3" style={{ color: C.inkSoft }}>Tiempo trabajando: <strong style={{ color: C.ink }}>{tenureLabel(form.hireDate)}</strong></p>}
+
+      <p className="font-semibold text-sm mt-5 mb-2 font-sora" style={{ color: C.ink }}>Horario</p>
+      <div className="space-y-1.5">
+        {form.schedule.map((s, i) => (
+          <div key={s.day} className="flex items-center gap-2">
+            <span className="text-xs w-20 shrink-0" style={{ color: C.inkSoft }}>{s.day}</span>
+            <button onClick={() => updateDay(i, { off: !s.off })} className="text-xs px-2 py-1 rounded-lg font-semibold shrink-0" style={{ background: s.off ? C.dangerSoft : C.successSoft, color: s.off ? C.danger : C.success }}>
+              {s.off ? "Descanso" : "Trabaja"}
+            </button>
+            {!s.off && (
+              <>
+                <Input type="time" value={s.start} onChange={(e) => updateDay(i, { start: e.target.value })} style={{ padding: "6px 8px", fontSize: 12 }} />
+                <span className="text-xs" style={{ color: C.inkSoft }}>a</span>
+                <Input type="time" value={s.end} onChange={(e) => updateDay(i, { end: e.target.value })} style={{ padding: "6px 8px", fontSize: 12 }} />
+              </>
+            )}
+          </div>
+        ))}
+      </div>
+
+      <Btn className="w-full mt-5" disabled={!valid} onClick={() => onSave(form)}><Save size={16} /> Guardar empleado</Btn>
+    </Modal>
+  );
+}
+
+/* ============================================================
+   AJUSTES
+   ============================================================ */
+function SettingsPanel({ data, save, notify }) {
+  const [biz, setBiz] = useState(data.business);
+  const [newCat, setNewCat] = useState("");
+  const [newUser, setNewUser] = useState({ name: "", pin: "", role: "empleado" });
+  const [newPayment, setNewPayment] = useState("");
+
+  const saveBiz = () => { save((d) => ({ ...d, business: biz })); notify("Datos del negocio actualizados."); };
+
+  const addCategory = () => {
+    if (!newCat.trim()) return;
+    save((d) => ({ ...d, categories: [...d.categories, { id: uid(), name: newCat.trim() }] }));
+    setNewCat("");
+  };
+  const removeCategory = (id) => save((d) => ({ ...d, categories: d.categories.filter((c) => c.id !== id) }));
+
+  const addUser = () => {
+    if (!newUser.name.trim() || !/^\d{4,6}$/.test(newUser.pin)) { notify("El PIN debe tener entre 4 y 6 dígitos.", "error"); return; }
+    save((d) => ({ ...d, users: [...d.users, { id: uid(), name: newUser.name.trim(), pin: newUser.pin, role: newUser.role }] }));
+    setNewUser({ name: "", pin: "", role: "empleado" });
+    notify("Usuario creado.");
+  };
+  const removeUser = (id) => {
+    if (data.users.length <= 1) { notify("Debe existir al menos un usuario administrador.", "error"); return; }
+    save((d) => ({ ...d, users: d.users.filter((u) => u.id !== id) }));
+  };
+
+  const addPayment = () => {
+    if (!newPayment.trim()) return;
+    save((d) => ({ ...d, paymentMethods: [...d.paymentMethods, newPayment.trim()] }));
+    setNewPayment("");
+  };
+  const removePayment = (m) => save((d) => ({ ...d, paymentMethods: d.paymentMethods.filter((p) => p !== m) }));
+
+  return (
+    <div className="space-y-5 max-w-2xl">
+      <h1 className="text-2xl font-bold font-sora" style={{ color: C.ink }}>Configuración</h1>
+
+      <Card className="p-4">
+        <p className="font-semibold text-sm mb-3 font-sora" style={{ color: C.ink }}>Información del negocio</p>
+        <div className="space-y-3">
+          <Field label="Nombre del negocio"><Input value={biz.name} onChange={(e) => setBiz({ ...biz, name: e.target.value })} /></Field>
+          <Field label="Tipo de negocio"><Input value={biz.type} onChange={(e) => setBiz({ ...biz, type: e.target.value })} /></Field>
+          <Field label="Moneda"><Input value="Peso colombiano (COP)" disabled /></Field>
+        </div>
+        <Btn className="mt-4" onClick={saveBiz}><Save size={15} /> Guardar cambios</Btn>
+      </Card>
+
+      <Card className="p-4">
+        <p className="font-semibold text-sm mb-3 font-sora" style={{ color: C.ink }}>Categorías de productos</p>
+        <div className="flex flex-wrap gap-2 mb-3">
+          {data.categories.map((c) => (
+            <span key={c.id} className="text-xs font-medium px-3 py-1.5 rounded-full flex items-center gap-1.5" style={{ background: C.bg, color: C.ink }}>
+              {c.name} <button onClick={() => removeCategory(c.id)}><X size={12} /></button>
+            </span>
+          ))}
+          {data.categories.length === 0 && <p className="text-sm" style={{ color: C.inkSoft }}>Aún no tienes categorías.</p>}
+        </div>
+        <div className="flex gap-2">
+          <Input value={newCat} onChange={(e) => setNewCat(e.target.value)} placeholder="Nueva categoría" onKeyDown={(e) => e.key === "Enter" && addCategory()} />
+          <Btn variant="subtle" onClick={addCategory}><Plus size={15} /></Btn>
+        </div>
+      </Card>
+
+      <Card className="p-4">
+        <p className="font-semibold text-sm mb-3 font-sora" style={{ color: C.ink }}>Métodos de pago</p>
+        <div className="flex flex-wrap gap-2 mb-3">
+          {data.paymentMethods.map((m) => (
+            <span key={m} className="text-xs font-medium px-3 py-1.5 rounded-full flex items-center gap-1.5" style={{ background: C.bg, color: C.ink }}>
+              {m} <button onClick={() => removePayment(m)}><X size={12} /></button>
+            </span>
+          ))}
+        </div>
+        <div className="flex gap-2">
+          <Input value={newPayment} onChange={(e) => setNewPayment(e.target.value)} placeholder="Ej: Nequi" onKeyDown={(e) => e.key === "Enter" && addPayment()} />
+          <Btn variant="subtle" onClick={addPayment}><Plus size={15} /></Btn>
+        </div>
+      </Card>
+
+      <Card className="p-4">
+        <p className="font-semibold text-sm mb-3 font-sora" style={{ color: C.ink }}>Usuarios y permisos</p>
+        <div className="space-y-2 mb-4">
+          {data.users.map((u) => (
+            <div key={u.id} className="flex items-center justify-between py-1.5">
+              <div className="flex items-center gap-2">
+                <div className="w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold" style={{ background: C.primarySoft, color: C.primary }}>{u.name.slice(0, 1).toUpperCase()}</div>
+                <div>
+                  <p className="text-sm font-medium" style={{ color: C.ink }}>{u.name}</p>
+                  <p className="text-xs" style={{ color: C.inkSoft }}>{u.role === "admin" ? "Administrador — acceso total" : "Empleado — ventas e inventario"}</p>
+                </div>
+              </div>
+              <button onClick={() => removeUser(u.id)}><Trash2 size={14} color={C.danger} /></button>
+            </div>
+          ))}
+        </div>
+        <div className="grid sm:grid-cols-3 gap-2 items-end">
+          <Field label="Nombre"><Input value={newUser.name} onChange={(e) => setNewUser({ ...newUser, name: e.target.value })} /></Field>
+          <Field label="PIN"><Input inputMode="numeric" value={newUser.pin} onChange={(e) => setNewUser({ ...newUser, pin: e.target.value.replace(/\D/g, "").slice(0, 6) })} /></Field>
+          <Field label="Rol">
+            <Select value={newUser.role} onChange={(e) => setNewUser({ ...newUser, role: e.target.value })}>
+              <option value="empleado">Empleado</option>
+              <option value="admin">Administrador</option>
+            </Select>
+          </Field>
+        </div>
+        <Btn className="mt-3" variant="subtle" onClick={addUser}><UserPlus size={15} /> Agregar usuario</Btn>
+      </Card>
+    </div>
+  );
+}
